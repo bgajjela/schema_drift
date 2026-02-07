@@ -182,6 +182,19 @@ def _invoke_report_generator(function_name: str, bucket: str, key: str) -> None:
         logger.exception("Failed to invoke report generator")
 
 
+def _invoke_triage_agent(function_name: str, bucket: str, key: str) -> None:
+    """Invoke the triage agent Lambda asynchronously."""
+    payload = {"diff_s3": {"bucket": bucket, "key": key}}
+    try:
+        lambda_client.invoke(
+            FunctionName=function_name,
+            InvocationType="Event",  # async
+            Payload=json.dumps(payload).encode("utf-8"),
+        )
+    except (BotoCoreError, ClientError):
+        logger.exception("Failed to invoke triage agent")
+
+
 def _no_data_payload(
     glue_db: str,
     glue_table: str,
@@ -376,6 +389,7 @@ def lambda_handler(_event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     }
 
     report_fn = os.environ.get("REPORT_GENERATOR_FUNCTION_NAME", "").strip()
+    triage_fn = os.environ.get("TRIAGE_AGENT_FUNCTION_NAME", "").strip()
 
     # Registry mode
     reg_bucket = os.environ.get("REGISTRY_BUCKET", "").strip()
@@ -411,6 +425,8 @@ def lambda_handler(_event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             )
             if report_fn:
                 _invoke_report_generator(report_fn, defaults["report_bucket"], diff_key)
+            if triage_fn:
+                _invoke_triage_agent(triage_fn, defaults["report_bucket"], diff_key)
             error_result = {
                 "status": "error",
                 "error": str(exc),
@@ -432,6 +448,12 @@ def lambda_handler(_event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
                     result["diff_s3"]["bucket"],
                     result["diff_s3"]["key"],
                 )
+            if triage_fn:
+                _invoke_triage_agent(
+                    triage_fn,
+                    result["diff_s3"]["bucket"],
+                    result["diff_s3"]["key"],
+                )
 
         return {
             "statusCode": 200,
@@ -445,6 +467,12 @@ def lambda_handler(_event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     if report_fn:
         _invoke_report_generator(
             report_fn,
+            result["diff_s3"]["bucket"],
+            result["diff_s3"]["key"],
+        )
+    if triage_fn:
+        _invoke_triage_agent(
+            triage_fn,
             result["diff_s3"]["bucket"],
             result["diff_s3"]["key"],
         )

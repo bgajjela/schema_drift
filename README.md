@@ -13,6 +13,7 @@ Deterministic schema-drift monitor that compares contract schemas (JSON in S3) a
 - [Deployment (AWS CLI only)](#deployment-aws-cli-only)
 - [Upload contracts and registry](#upload-contracts-and-registry)
 - [Run on-demand](#run-on-demand)
+- [Drift triage agent (MVP)](#drift-triage-agent-mvp)
 - [Outputs](#outputs)
 - [Sample reports](#sample-reports)
 - [Sample data sources](#sample-data-sources)
@@ -37,12 +38,16 @@ This project monitors drift by comparing a versioned contract to the current Glu
    - `reports/<db>.<table>/<run>.report.html`
    - `reports/<db>.<table>/latest.html`
    - `index.html`
+7. Invoke `TriageAgentFunction` asynchronously with `diff_s3` for governance triage:
+   - `diffs/<db>.<table>/<run>.triage.json`
+   - `diffs/<db>.<table>/<run>.triage.md`
 
 ## Architecture
 
 - Contracts stored in S3 (JSON).
 - `SchemaDiffFunction` Lambda reads contracts, compares with Glue, and writes diffs.
 - `ReportGeneratorFunction` Lambda renders deterministic HTML/Markdown from diff artifacts.
+- `TriageAgentFunction` Lambda reads diff artifacts and writes governance triage artifacts.
 - S3 hosts diffs and reports for audit and review.
 
 ## Repository layout
@@ -50,6 +55,7 @@ This project monitors drift by comparing a versioned contract to the current Glu
 - `src/schema_diff/` - Lambda that computes diffs and writes artifacts.
 - `src/report_generator/` - Lambda that renders deterministic HTML reports.
 - `src/shared/` - Shared logic (single source of truth for diff rules).
+- `src/triage_agent/` - Governance triage agent (read-only, LLM-assisted interpretation).
 - `contracts/` - Example contracts (parks + schools).
 - `configs/tables.json` - Registry (Pattern A) for multi-table monitoring.
 - `docs/` - Deployment and IAM prerequisites.
@@ -70,6 +76,21 @@ Multi-table mode (registry-driven):
 - `RegistryBucket`
 - `RegistryKey` (defaults to `configs/tables.json`)
 - `MaxTablesPerRun`
+
+Triage agent (local/Lambda invocation payload driven):
+- `LLM_PROVIDER` (`mock` or `openai`)
+- `LLM_MODEL` (default `gpt-4o-mini`)
+- `LLM_TEMPERATURE` (default `0.1`, clamped to `0.0-2.0`)
+- `OPENAI_API_KEY` or `LLM_API_KEY` (required for `openai`)
+- `OPENAI_BASE_URL` (optional, defaults to `https://api.openai.com/v1`)
+- `MOCK_PROVIDER_MODE` (`valid` or `invalid`)
+
+CloudFormation parameters for Lambda handoff:
+- `TriageLLMProvider` (`mock` or `openai`)
+- `TriageLLMModel`
+- `TriageLLMTemperature`
+- `TriageOpenAIBaseUrl`
+- `TriageLLMApiKey` (optional; `NoEcho`)
 
 ## Deployment (AWS CLI only)
 
@@ -114,11 +135,44 @@ aws lambda invoke --region us-east-1 --function-name <SchemaDiffFunctionPhysical
 cat /tmp/schema_out.json
 ```
 
+The schema run triggers both downstream Lambdas asynchronously:
+- `ReportGeneratorFunction`
+- `TriageAgentFunction`
+
+## Drift triage agent (MVP)
+
+The triage agent is a separate, read-only component that consumes an existing drift diff JSON and produces governance-aware outputs:
+
+- `risk_level` (`LOW|MEDIUM|HIGH`)
+- `summary`
+- `recommended_actions` (ordered)
+- `notifications` (`team` + `reason`)
+
+Design notes:
+- Drift detection logic is not modified.
+- LLM provider is interface-driven (`LLMProvider`) and selected by environment.
+- Deterministic risk floors are enforced:
+  - `BREAKING` + `tier=gold` => `HIGH`
+  - LLM cannot lower risk below policy floor.
+- If LLM output is invalid, the agent falls back to a safe schema-valid response.
+
+Run locally:
+
+```bash
+LLM_PROVIDER=mock python -m triage_agent.handler --diff /tmp/sample.diff.json --table transactions
+```
+
+Output files are written next to the input diff path:
+- `/tmp/sample.diff.triage.json`
+- `/tmp/sample.diff.triage.md`
+
 ## Outputs
 
 - Diffs: `diffs/<db>.<table>/*.diff.json`
+- Triage artifacts: `diffs/<db>.<table>/*.triage.json` and `*.triage.md`
 - Reports: `reports/<db>.<table>/*.report.html` and `reports/<db>.<table>/latest.html`
 - Index: `index.html`
+- Triage (local agent): `*.triage.json` and `*.triage.md`
 
 ## Sample reports
 

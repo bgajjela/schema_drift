@@ -1,0 +1,13 @@
+tables:
+  transactions:
+    owner: payments-analytics
+    tier: gold
+    consumers:
+      - revenue_dashboard
+      - fraud_model
+    sensitivity: financial
+  default:
+    owner: data-platform
+    tier: silver
+    consumers: []
+    sensitivity: internal

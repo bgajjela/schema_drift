@@ -49,6 +49,29 @@ Parameters:
     Default: rate(1 day)
     Description: EventBridge schedule for running drift checks.
 
+  TriageLLMProvider:
+    Type: String
+    Default: mock
+    AllowedValues: [mock, openai]
+    Description: LLM provider used by TriageAgentFunction.
+  TriageLLMModel:
+    Type: String
+    Default: gpt-4o-mini
+    Description: LLM model for triage generation.
+  TriageLLMTemperature:
+    Type: String
+    Default: '0.1'
+    Description: LLM temperature for triage generation.
+  TriageOpenAIBaseUrl:
+    Type: String
+    Default: https://api.openai.com/v1
+    Description: Base URL for OpenAI-compatible Chat Completions.
+  TriageLLMApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Optional API key for OpenAI provider in triage function.
+
 Globals:
   Function:
     Runtime: python3.11
@@ -78,6 +101,24 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref ReportBucket
 
+  TriageAgentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: triage_agent.handler.lambda_handler
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref ReportBucket
+        - S3CrudPolicy:
+            BucketName: !Ref ReportBucket
+      Environment:
+        Variables:
+          LLM_PROVIDER: !Ref TriageLLMProvider
+          LLM_MODEL: !Ref TriageLLMModel
+          LLM_TEMPERATURE: !Ref TriageLLMTemperature
+          OPENAI_BASE_URL: !Ref TriageOpenAIBaseUrl
+          LLM_API_KEY: !Ref TriageLLMApiKey
+
   SchemaDiffFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -103,9 +144,15 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !GetAtt ReportGeneratorFunction.Arn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !GetAtt TriageAgentFunction.Arn
       Environment:
         Variables:
           REPORT_GENERATOR_FUNCTION_NAME: !Ref ReportGeneratorFunction
+          TRIAGE_AGENT_FUNCTION_NAME: !Ref TriageAgentFunction
       Events:
         ScheduledRun:
           Type: Schedule
@@ -118,3 +165,5 @@ Outputs:
     Value: !GetAtt SchemaDiffFunction.Arn
   ReportGeneratorFunctionArn:
     Value: !GetAtt ReportGeneratorFunction.Arn
+  TriageAgentFunctionArn:
+    Value: !GetAtt TriageAgentFunction.Arn
